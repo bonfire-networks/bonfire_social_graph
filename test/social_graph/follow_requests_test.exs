@@ -39,11 +39,7 @@ defmodule Bonfire.Social.Graph.FollowRequestsTest do
 
       assert %{edges: []} = Bonfire.Social.FeedLoader.feed(:explore, preload: false)
 
-      assert %{edges: []} =
-               Bonfire.Social.FeedLoader.feed(:explore, request,
-                 current_user: follower,
-                 preload: false
-               )
+      refute Bonfire.Social.FeedLoader.feed_contains?(:explore, request, current_user: follower)
 
       # The followed user accepts the request
       {:ok, follow} = Bonfire.Social.Graph.Follows.accept(request, current_user: followed)

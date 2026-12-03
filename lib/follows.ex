@@ -359,21 +359,29 @@ defmodule Bonfire.Social.Graph.Follows do
   @doc "Runs `action` (`:follow` or `:unfollow`) through `Bonfire.Federate.ActivityPub.Nomad`, as `follow/3` or `unfollow/3` do: for a local `current_user` it runs them; through our GraphQL API (`graphql_document/1`) when the opts ask for it (`nomad_transport: :graphql`); for a user from elsewhere with a token for their server's Mastodon API in `opts` (`mastodon_api_token`), it acts through that API; for anyone else, it refuses (`{:error, {:not_supported, action, transport}}`)."
   def nomad(action, subject, object, opts \\ [])
 
-  def nomad(:follow = action, follower, object, opts),
-    do:
-      Bonfire.Federate.ActivityPub.Nomad.run(action, [follower, object, opts],
+  def nomad(:follow = action, follower, object, opts) do
+    if nomad = maybe_module(Bonfire.Federate.ActivityPub.Nomad) do
+      nomad.run(action, [follower, object, opts],
         local: &follow/3,
         graphql: {graphql_document(action), &graphql_variables/3},
         mastodon_api: action
       )
+    else
+      {:error, :not_found}
+    end
+  end
 
-  def nomad(:unfollow = action, user, object, opts),
-    do:
-      Bonfire.Federate.ActivityPub.Nomad.run(action, [user, object, opts],
+  def nomad(:unfollow = action, user, object, opts) do
+    if nomad = maybe_module(Bonfire.Federate.ActivityPub.Nomad) do
+      nomad.run(action, [user, object, opts],
         local: &unfollow/3,
         graphql: {graphql_document(action), &graphql_variables/3},
         mastodon_api: action
       )
+    else
+      {:error, :not_found}
+    end
+  end
 
   # the followed object as the API that runs the document can find it: its URI as given, or for a remote Bonfire (a token for its API) our object's canonical URL, as its ids are not ours; else our id
   defp graphql_variables(_subject, address, _opts) when is_binary(address),
@@ -1460,7 +1468,7 @@ defmodule Bonfire.Social.Graph.Follows do
         debug("the user already follows this object")
         {:ok, follow}
 
-      e ->
+      _e ->
         debug("the user DOES NOT already follows this object, check if a request exists")
         Requests.get(user, Follow, object, skip_boundary_check: true)
     end
@@ -1583,13 +1591,16 @@ defmodule Bonfire.Social.Graph.Follows do
       when is_binary(follower) or is_struct(follower) do
     info(data, "Follows: attempt to record an incoming follow...")
 
-    with {:ok, followed} <-
-           Bonfire.Federate.ActivityPub.AdapterUtils.get_or_fetch_character_by_ap_id(object),
+    outgoing = maybe_module(Bonfire.Federate.ActivityPub.Outgoing)
+
+    with adapter_utils when is_atom(adapter_utils) <-
+           maybe_module(Bonfire.Federate.ActivityPub.AdapterUtils) || {:error, :not_found},
+         {:ok, followed} <- adapter_utils.get_or_fetch_character_by_ap_id(object),
          # check if not already following
          false <- following?(follower, followed),
          {:ok, %Follow{} = follow} <-
            follow(follower, followed, current_user: follower, incoming: true) do
-      Bonfire.Federate.ActivityPub.Outgoing.send_accept(object, activity)
+      (outgoing && outgoing.send_accept(object, activity))
       |> debug("Follow was auto-accepted")
 
       {:ok, follow}
@@ -1597,7 +1608,7 @@ defmodule Bonfire.Social.Graph.Follows do
       true ->
         warn("Federated follow already exists")
         # reaffirm that the follow has gone through when following? was already == true
-        Bonfire.Federate.ActivityPub.Outgoing.send_accept(object, activity)
+        outgoing && outgoing.send_accept(object, activity)
 
       {:ok, %Request{} = request} ->
         info("Follow was requested and remains pending")
@@ -1616,8 +1627,9 @@ defmodule Bonfire.Social.Graph.Follows do
       ) do
     info(followed, "Accept incoming request")
 
-    with {:ok, follower} <-
-           Bonfire.Federate.ActivityPub.AdapterUtils.get_or_fetch_character_by_ap_id(ap_follower) do
+    with adapter_utils when is_atom(adapter_utils) <-
+           maybe_module(Bonfire.Federate.ActivityPub.AdapterUtils) || {:error, :not_found},
+         {:ok, follower} <- adapter_utils.get_or_fetch_character_by_ap_id(ap_follower) do
       with {:ok, request} <-
              Requests.get(follower, Follow, followed, skip_boundary_check: true),
            {:ok, accepted} <- accept(request, current_user: followed, incoming: true) do
@@ -1659,8 +1671,9 @@ defmodule Bonfire.Social.Graph.Follows do
         %{data: %{"type" => "Reject"} = _data} = _activity,
         %{data: %{"actor" => follower}} = _object
       ) do
-    with {:ok, follower} <-
-           Bonfire.Federate.ActivityPub.AdapterUtils.get_or_fetch_character_by_ap_id(follower) do
+    with adapter_utils when is_atom(adapter_utils) <-
+           maybe_module(Bonfire.Federate.ActivityPub.AdapterUtils) || {:error, :not_found},
+         {:ok, follower} <- adapter_utils.get_or_fetch_character_by_ap_id(follower) do
       # see the `Accept` clause above
       maybe_apply(Bonfire.Classify.Categories, :follow_answered, [follower, followed, false],
         fallback_return: nil

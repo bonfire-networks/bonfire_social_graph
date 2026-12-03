@@ -97,8 +97,10 @@ defmodule Bonfire.Social.Graph.Aliases do
 
     # the HTML fallback comes back as `{:ok, %{body: _}}`, which must reach the `else` below, not be taken for a character
     # with {:ok, target} <-
-    with {:ok, target} when not is_map_key(target, :body) <-
-           Bonfire.Federate.ActivityPub.AdapterUtils.get_by_url_ap_id_or_username(
+    with adapter_utils when is_atom(adapter_utils) <-
+           maybe_module(Bonfire.Federate.ActivityPub.AdapterUtils) || {:error, :not_found},
+         {:ok, target} when not is_map_key(target, :body) <-
+           adapter_utils.get_by_url_ap_id_or_username(
              target,
              opts
            ) do
@@ -348,7 +350,7 @@ defmodule Bonfire.Social.Graph.Aliases do
   """
   def all_subjects_by_object(object, opts \\ [])
 
-  def all_subjects_by_object({:provider, provider, user_external_url, params}, opts) do
+  def all_subjects_by_object({:provider, provider, user_external_url, _params}, opts) do
     opts = opts ++ [skip_boundary_check: true]
 
     if files_media = maybe_module(Bonfire.Files.Media) do
@@ -553,13 +555,13 @@ defmodule Bonfire.Social.Graph.Aliases do
     debug(origin_object, "origin")
     debug(target, "target")
 
-    with {:ok, origin_character} <-
-           Bonfire.Federate.ActivityPub.AdapterUtils.get_or_fetch_character_by_ap_id(
-             origin_object
-           ),
+    with adapter_utils when is_atom(adapter_utils) <-
+           maybe_module(Bonfire.Federate.ActivityPub.AdapterUtils) || {:error, :not_found},
+         {:ok, origin_character} <-
+           adapter_utils.get_or_fetch_character_by_ap_id(origin_object),
          # the TARGET needs resolving just as the origin does: it arrives as an ap id in the activity's JSON, and following an `%ActivityPub.Actor{}` rather than its local mirror writes that actor's UUID into `Grant.subject_id`, which is a ULID column
          {:ok, target_character} <-
-           Bonfire.Federate.ActivityPub.AdapterUtils.get_or_fetch_character_by_ap_id(target),
+           adapter_utils.get_or_fetch_character_by_ap_id(target),
          true <- id(origin_character) == id(subject),
          [:ok] <- move_following(origin_character, target_character) |> Enum.uniq() do
       {:ok, :moved}
@@ -570,6 +572,9 @@ defmodule Bonfire.Social.Graph.Aliases do
            |> Enum.uniq() == [:error],
            do: {:error, :move_failed},
            else: {:ok, :moved_partially}
+
+      {:error, _} = e ->
+        e
 
       false ->
         error("Invalid move activity, subject and object don't match")

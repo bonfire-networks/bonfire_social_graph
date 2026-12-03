@@ -3,7 +3,6 @@ defmodule Bonfire.Social.Graph.Fake do
   alias Bonfire.Me.Fake, as: FakeMe
   # alias Bonfire.Common.Utils
   alias Bonfire.Social.Graph.Follows
-  alias Bonfire.Common
   # alias Common.Types
 
   def fake_remote_user!() do
