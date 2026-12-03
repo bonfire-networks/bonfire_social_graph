@@ -184,9 +184,11 @@ defmodule Bonfire.Social.Graph.Aliases do
       )
     end
 
-    with {:error, :not_found} <- Bonfire.Files.Media.get_by_path(external_url),
+    files_media = maybe_module(Bonfire.Files.Media)
+
+    with {:error, :not_found} <- files_media && files_media.get_by_path(external_url),
          {:ok, target} <-
-           Bonfire.Files.Media.insert(
+           files_media.insert(
              user,
              external_url,
              %{media_type: to_string(type), size: 0},
@@ -200,7 +202,7 @@ defmodule Bonfire.Social.Graph.Aliases do
       {:ok, %{} = existing_media} ->
         # `meta` is what the provider reported (not user input), so refreshing a Media another user created is not a user write
         with {:ok, target} <-
-               Bonfire.Files.Media.update(user, existing_media, meta, skip_boundary_check: true) do
+               files_media.update(user, existing_media, meta, skip_boundary_check: true) do
           trigger_fun.(target)
           add(user, target, opts)
         end
@@ -274,10 +276,11 @@ defmodule Bonfire.Social.Graph.Aliases do
 
   # A Media is shared by everyone who aliases (or attaches) the same URL, so it is deleted only once no other alias or object holds it, and only if the user may modify it.
   defp maybe_delete_media(user, %{__struct__: Bonfire.Files.Media} = target) do
-    if not Bonfire.Files.Media.referenced_elsewhere?(target) do
-      Bonfire.Files.Media.hard_delete(nil, target, current_user: user)
+    with files_media when not is_nil(files_media) <- maybe_module(Bonfire.Files.Media),
+         false <- files_media.referenced_elsewhere?(target) do
+      files_media.hard_delete(nil, target, current_user: user)
     else
-      :ok
+      _ -> :ok
     end
   end
 
@@ -348,9 +351,13 @@ defmodule Bonfire.Social.Graph.Aliases do
   def all_subjects_by_object({:provider, provider, user_external_url, params}, opts) do
     opts = opts ++ [skip_boundary_check: true]
 
-    Bonfire.Files.Media.one([path: user_external_url, media_type: to_string(provider)], opts)
-    |> debug("found a match?")
-    ~> all_subjects_by_object(opts)
+    if files_media = maybe_module(Bonfire.Files.Media) do
+      files_media.one([path: user_external_url, media_type: to_string(provider)], opts)
+      |> debug("found a match?")
+      ~> all_subjects_by_object(opts)
+    else
+      []
+    end
   end
 
   def all_subjects_by_object(object, opts) do

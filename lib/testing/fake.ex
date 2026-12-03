@@ -7,7 +7,13 @@ defmodule Bonfire.Social.Graph.Fake do
   # alias Common.Types
 
   def fake_remote_user!() do
-    {:ok, user} = Bonfire.Federate.ActivityPub.Simulate.fake_remote_user()
+    {:ok, user} =
+      Bonfire.Common.Utils.maybe_apply(
+        Bonfire.Federate.ActivityPub.Simulate,
+        :fake_remote_user,
+        []
+      )
+
     user
   end
 

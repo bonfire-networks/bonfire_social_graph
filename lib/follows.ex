@@ -289,6 +289,50 @@ defmodule Bonfire.Social.Graph.Follows do
   """
   def follow(follower, object, opts \\ [])
 
+  def follow(%{} = follower, object, opts) do
+    follower = repo().preload(follower, [:character, :peered])
+    opts = Keyword.put_new(to_options(opts), :current_user, follower)
+
+    case check_follow(follower, object, opts) do
+      {:local, loaded_object} ->
+        info("following local, do the follow")
+        follow_with_side_effects(follower, loaded_object, opts)
+
+      # Note: we now rely on Boundaries to this instead:
+      # if Social.is_local?(follower) do
+      #   info("remote following local, attempting a request")
+      #   Requests.request(follower, Follow, loaded_object, opts)
+      # else
+      #   info("local following local, attempting follow")
+      #   follow_with_side_effects(follower, loaded_object, opts)
+      # end
+
+      {:remote, loaded_object} ->
+        if Social.is_local?(follower) do
+          info(
+            "local following remote, attempting a request instead of follow (which *may* be auto-accepted by the remote instance)"
+          )
+
+          Requests.request(follower, Follow, loaded_object, opts)
+        else
+          warn("remote following remote, we don't record these at the moment")
+          {:error, :not_permitted}
+        end
+
+      {:error, :self_follow} ->
+        error("cannot follow yourself, not creating a request")
+        {:error, :self_follow}
+
+      {:request, loaded_object} ->
+        info("not permitted to follow, but permitted to ask, so requesting")
+        Requests.request(follower, Follow, loaded_object, opts)
+
+      {:error, :not_permitted} ->
+        info("not permitted to follow, and not permitted to ask either")
+        {:error, :not_permitted}
+    end
+  end
+
   @doc """
   Makes sure a follow exists, returning the existing one if it does, and following otherwise.
 
@@ -339,50 +383,6 @@ defmodule Bonfire.Social.Graph.Follows do
     if is_binary(opts[:bonfire_graphql_token]),
       do: %{"id" => Bonfire.Common.URIs.canonical_url(object)},
       else: %{"id" => uid(object)}
-  end
-
-  def follow(%{} = follower, object, opts) do
-    follower = repo().preload(follower, [:character, :peered])
-    opts = Keyword.put_new(to_options(opts), :current_user, follower)
-
-    case check_follow(follower, object, opts) do
-      {:local, loaded_object} ->
-        info("following local, do the follow")
-        follow_with_side_effects(follower, loaded_object, opts)
-
-      # Note: we now rely on Boundaries to this instead:
-      # if Social.is_local?(follower) do
-      #   info("remote following local, attempting a request")
-      #   Requests.request(follower, Follow, loaded_object, opts)
-      # else
-      #   info("local following local, attempting follow")
-      #   follow_with_side_effects(follower, loaded_object, opts)
-      # end
-
-      {:remote, loaded_object} ->
-        if Social.is_local?(follower) do
-          info(
-            "local following remote, attempting a request instead of follow (which *may* be auto-accepted by the remote instance)"
-          )
-
-          Requests.request(follower, Follow, loaded_object, opts)
-        else
-          warn("remote following remote, we don't record these at the moment")
-          {:error, :not_permitted}
-        end
-
-      {:error, :self_follow} ->
-        error("cannot follow yourself, not creating a request")
-        {:error, :self_follow}
-
-      {:request, loaded_object} ->
-        info("not permitted to follow, but permitted to ask, so requesting")
-        Requests.request(follower, Follow, loaded_object, opts)
-
-      {:error, :not_permitted} ->
-        info("not permitted to follow, and not permitted to ask either")
-        {:error, :not_permitted}
-    end
   end
 
   @doc """
@@ -1690,16 +1690,6 @@ defmodule Bonfire.Social.Graph.Follows do
     end
   end
 
-  # the follower's open pages showing the request pending change when the answer arrives (`Requests.answered_topic/2`): Following after an Accept, Follow again after a Reject
-  defp tell_requester_answered(follower, followed, accepted?) do
-    Requests.broadcast_answered(
-      follower,
-      followed,
-      Bonfire.UI.Social.Graph.FollowButtonLive,
-      %{my_follow: accepted?}
-    )
-  end
-
   def ap_receive_activity(
         follower,
         %{data: %{"type" => "Undo"} = _data} = _activity,
@@ -1715,6 +1705,16 @@ defmodule Bonfire.Social.Graph.Follows do
     end
   end
 
+  # the follower's open pages showing the request pending change when the answer arrives (`Requests.answered_topic/2`): Following after an Accept, Follow again after a Reject
+  defp tell_requester_answered(follower, followed, accepted?) do
+    Requests.broadcast_answered(
+      follower,
+      followed,
+      Bonfire.UI.Social.Graph.FollowButtonLive,
+      %{my_follow: accepted?}
+    )
+  end
+
   # `Undo` means undo what the activity did, which for some peers can be more than the follow itself: eg. where following IS joining (Lemmy sends no `Leave` at all), the `Follow` conferred a membership, and leaving that behind stands someone in a group they have left with no way out.
   #
   # Nothing here knows about groups. It asks only what this activity created, which is recorded by whoever created it linking the record to the activity, the same `Peered` link ingest already makes for objects. A peer that distinguishes (Mobilizon) links its membership to the `Join` instead, so undoing a `Follow` finds nothing and the follow alone goes, which is right for them.
@@ -1723,7 +1723,10 @@ defmodule Bonfire.Social.Graph.Follows do
   defp undo_what_it_created(undone) do
     case e(undone, :data, "id", nil) || e(undone, :ap_id, nil) do
       ap_id when is_binary(ap_id) ->
-        Bonfire.Federate.ActivityPub.Peered.list_by_canonical_uris([ap_id])
+        if(peered = maybe_module(Bonfire.Federate.ActivityPub.Peered),
+          do: peered.list_by_canonical_uris([ap_id]),
+          else: []
+        )
         |> Enum.map(&id/1)
         |> Enum.reject(&is_nil/1)
         |> delete_memberships()
