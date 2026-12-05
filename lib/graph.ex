@@ -109,10 +109,10 @@ defmodule Bonfire.Social.Graph do
   defp disabled?, do: !config()
 
   @doc """
-  Retrieves the graph DB connection.
+  Retrieves the graph DB connection: the name the Boltx pool is registered under, which `Boltx.query/2` accepts as a connection.
   """
   def graph_conn() do
-    if !disabled?(), do: Boltx.conn()
+    if !disabled?(), do: config()[:name]
   catch
     :exit, reason ->
       error(reason)
