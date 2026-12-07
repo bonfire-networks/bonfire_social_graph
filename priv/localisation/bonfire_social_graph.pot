@@ -1,0 +1,95 @@
+#: lib/follows.ex:826
+#, elixir-autogen, elixir-format
+msgid "An error occurred while accepting the follow request"
+msgstr ""
+
+#: lib/follows.ex:1531
+#, elixir-autogen, elixir-format
+msgid "Could not federate the follow"
+msgstr ""
+
+#: lib/aliases.ex:175
+#, elixir-autogen, elixir-format
+msgid "Could not find or save the link"
+msgstr ""
+
+#: lib/follows.ex:759
+#, elixir-autogen, elixir-format
+msgid "Could not find the request to accept"
+msgstr ""
+
+#: lib/aliases.ex:123
+#, elixir-autogen, elixir-format
+msgid "Couldn't find a remote profile with that name"
+msgstr ""
+
+#: extensions/bonfire_social_graph/lib/aliases.ex:1
+#, elixir-autogen, elixir-format
+msgid "Delete this alias"
+msgstr ""
+
+#: extensions/bonfire_social_graph/lib/follows.ex:1
+#, elixir-autogen, elixir-format
+msgid "Delete this follow"
+msgstr ""
+
+#: lib/integration.ex:16
+#: lib/integration.ex:16
+#, elixir-autogen, elixir-format
+msgid "Functionality for following users, managing aliases, importing/exporting follows, and the like."
+msgstr ""
+
+#: lib/follows.ex:753
+#, elixir-autogen, elixir-format
+msgid "Groups are not enabled, so a join request cannot be accepted"
+msgstr ""
+
+#: lib/follows.ex:965
+#, elixir-autogen, elixir-format
+msgid "Groups are not enabled, so a join request cannot be declined"
+msgstr ""
+
+#: lib/integration.ex:12
+#, elixir-autogen, elixir-format
+msgid "Social graph"
+msgstr ""
+
+#: lib/follows.ex:764
+#, elixir-autogen, elixir-format
+msgid "Sorru, this is not a kind of request that enabled extensions know how to accept"
+msgstr ""
+
+#: extensions/bonfire_social_graph/lib/aliases.ex:1
+#, elixir-autogen, elixir-format
+msgid "alias"
+msgstr ""
+
+#: extensions/bonfire_social_graph/lib/follows.ex:1
+#, elixir-autogen, elixir-format
+msgid "follow"
+msgstr ""
+
+#: lib/components/follow/follow_button_live.sface:17
+#: lib/components/follow/follow_button_live.sface:50
+#: lib/components/follow/follow_button_live.sface:70
+#: lib/components/follow/follow_button_live.sface:101
+#: lib/components/follow/follow_button_live.sface:120
+#: lib/components/follow/follow_button_live.sface:213
+#: lib/web/components/category_actions/join_button_live.sface:35
+#: lib/web/components/category_actions/join_button_live.sface:255
+#, elixir-autogen, elixir-format
+msgctxt "verb: action"
+msgid "Follow"
+msgstr ""
+
+#: lib/components/follow/follow_button_live.sface:27
+#: lib/components/follow/follow_button_live.sface:79
+#: lib/components/follow/follow_button_live.sface:129
+#: lib/components/follow/follow_button_live.sface:188
+#: lib/components/follow/follow_button_live.sface:208
+#: lib/web/components/category_actions/join_button_live.sface:36
+#: lib/web/components/category_actions/join_button_live.sface:256
+#, elixir-autogen, elixir-format
+msgctxt "verb: action"
+msgid "Unfollow"
+msgstr ""
