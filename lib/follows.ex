@@ -721,7 +721,7 @@ defmodule Bonfire.Social.Graph.Follows do
   @doc """
   Accepts a follow request, publishes to feeds and federates.
 
-  Callers that list asks without telling them apart (a notification's Accept button) send every kind here, so a join or quote request is handed on to what accepts it, and any other kind is refused while still pending. Accepted as a follow, a join request would make a follower and no member.
+  Only for a follow request: any other kind is refused while still pending, as accepted as a follow a join request would make a follower and no member. `Bonfire.Social.Requests.accept/2` sends each kind to what decides it.
 
   ## Parameters
 
@@ -730,7 +730,7 @@ defmodule Bonfire.Social.Graph.Follows do
 
   ## Returns
 
-  `{:ok, follow}` on success (or whatever the handed-on accept answers), `{:error, reason}` on failure.
+  `{:ok, follow}` on success, `{:error, reason}` on failure.
 
   ## Examples
 
@@ -738,49 +738,20 @@ defmodule Bonfire.Social.Graph.Follows do
       {:ok, %Follow{}}
   """
   def accept(request, opts) do
-    follow_table = Bonfire.Common.Types.table_id(Follow)
-    join_verb = Bonfire.Boundaries.Verbs.get_id!(:join)
-    quote_verb = Bonfire.Social.Quotes.quote_verb_id()
-
     # loaded once, through the permission-checked fetch, then passed on as a struct so nothing downstream loads it again
-    with {:ok, request} <- Requests.requested(request, opts) do
-      case Requests.edge(request) do
-        %{table_id: ^follow_table} = edge ->
-          with :ok <- may_decide_follow_request?(edge, opts), do: accept_follow(request, opts)
-
-        %{table_id: ^join_verb} ->
-          decide_join_request(:accept_request, :accept_join_request, request, opts) ||
-            error(request, l("Groups are not enabled, so a join request cannot be accepted"))
-
-        %{table_id: ^quote_verb} ->
-          Bonfire.Social.Quotes.accept(request, opts)
-
-        nil ->
-          error(request, l("Could not find the request to accept"))
-
-        edge ->
-          error(
-            edge,
-            l("Sorru, this is not a kind of request that enabled extensions know how to accept")
-          )
-      end
+    with {:ok, request} <- Requests.requested(request, opts),
+         {:ok, edge} <- follow_request_edge(request),
+         :ok <- may_decide_follow_request?(edge, opts) do
+      accept_follow(request, opts)
     end
   end
 
-  # A request to join is for an event (asking to attend it) or for a group. Events are asked first: they answer `:not_for_events` for any other, which goes on to the group. Neither extension being enabled is `nil`.
-  defp decide_join_request(event_fun, group_fun, request, opts) do
-    admin = current_user_required!(opts)
+  defp follow_request_edge(request) do
+    follow_table = Bonfire.Common.Types.table_id(Follow)
 
-    case maybe_apply(Bonfire.Gatherings.RSVPs, event_fun, [admin, request, opts],
-           fallback_return: :not_for_events
-         ) do
-      :not_for_events ->
-        maybe_apply(Bonfire.Classify.Categories, group_fun, [admin, request, opts],
-          fallback_return: nil
-        )
-
-      decided ->
-        decided
+    case Requests.edge(request) do
+      %{table_id: ^follow_table} = edge -> {:ok, edge}
+      _ -> error(request, l("This is not a follow request"))
     end
   end
 
@@ -937,7 +908,7 @@ defmodule Bonfire.Social.Graph.Follows do
   @doc """
   Ignores a follow request.
 
-  As with `accept/2`, a join request is handed on to the group, which checks the decider may mediate it.
+  As with `accept/2`, only for a follow request, and only the one asked (or a moderator of a group asked to be followed) may.
 
   ## Parameters
 
@@ -954,22 +925,11 @@ defmodule Bonfire.Social.Graph.Follows do
       {:ok, ignored_request}
   """
   def ignore(request, opts) do
-    join_verb = Bonfire.Boundaries.Verbs.get_id!(:join)
-    follow_table = Bonfire.Common.Types.table_id(Follow)
-
     # loaded once, as in `accept/2`
-    with {:ok, request} <- Requests.requested(request, opts) do
-      case Requests.edge(request) do
-        %{table_id: ^join_verb} ->
-          decide_join_request(:decline_request, :ignore_join_request, request, opts) ||
-            error(request, l("Groups are not enabled, so a join request cannot be declined"))
-
-        %{table_id: ^follow_table} = edge ->
-          with :ok <- may_decide_follow_request?(edge, opts), do: Requests.ignore(request, opts)
-
-        _ ->
-          Requests.ignore(request, opts)
-      end
+    with {:ok, request} <- Requests.requested(request, opts),
+         {:ok, edge} <- follow_request_edge(request),
+         :ok <- may_decide_follow_request?(edge, opts) do
+      Requests.mark_ignored(request, opts)
     end
   end
 

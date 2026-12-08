@@ -10,6 +10,17 @@ defmodule Bonfire.Social.Graph.RuntimeConfig do
   def config do
     import Config
 
+    # who decides a follow request, read by `Bonfire.Social.Requests.accept/2` (which lists the keys)
+    config :bonfire_social, Bonfire.Social.Requests,
+      deciders: [
+        follows: [
+          types: [Bonfire.Data.Social.Follow],
+          module: Bonfire.Social.Graph.Follows,
+          accept: :accept,
+          decline: :ignore
+        ]
+      ]
+
     case System.get_env("GRAPH_DB_URL") do
       nil ->
         nil
