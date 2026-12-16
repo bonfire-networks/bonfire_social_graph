@@ -91,7 +91,7 @@ defmodule Bonfire.Social.Graph.Aliases do
     opts =
       Keyword.merge(opts,
         return_html_as_fallback: true,
-        rel_me_urls: [URIs.url_path(user), URIs.canonical_url(user)]
+        rel_me_urls: rel_me_urls(user)
       )
       |> debug("urllls")
 
@@ -138,9 +138,9 @@ defmodule Bonfire.Social.Graph.Aliases do
       metadata: %{
         "name" => provider_name,
         provider => Enums.filter_empty(params, nil),
-        verified: true
+        verified: [Types.uid(user)]
       }
-      # marking OpenID/oAuth links as verified
+      # marking OpenID/oAuth links as verified, for the user who signed in
     }
 
     add_link(user, user_external_url, provider, meta, opts)
@@ -170,7 +170,7 @@ defmodule Bonfire.Social.Graph.Aliases do
                end
              )
            ]) do
-      add(user, media, opts)
+      add(user, record_rel_me(user, media, opts), opts)
     else
       e -> error(e, l("Could not find or save the link"))
     end
@@ -204,13 +204,103 @@ defmodule Bonfire.Social.Graph.Aliases do
       {:ok, %{} = existing_media} ->
         # `meta` is what the provider reported (not user input), so refreshing a Media another user created is not a user write
         with {:ok, target} <-
-               files_media.update(user, existing_media, meta, skip_boundary_check: true) do
+               files_media.update(
+                 user,
+                 existing_media,
+                 keep_other_verified(meta, existing_media),
+                 skip_boundary_check: true
+               ) do
           trigger_fun.(target)
           add(user, target, opts)
         end
 
       e ->
         error(e)
+    end
+  end
+
+  # the users a link was already verified for stay listed when another user signs in with it
+  defp keep_other_verified(%{metadata: %{verified: ids} = metadata} = meta, existing_media)
+       when is_list(ids),
+       do: %{
+         meta
+         | metadata: %{
+             metadata
+             | verified: Enum.uniq(verified_ids(existing_media.metadata, "verified") ++ ids)
+           }
+       }
+
+  defp keep_other_verified(meta, _existing_media), do: meta
+
+  # adds the user to the users the page's rel=me links say the link is verified for (the check is the same as `Unfurl.Parser.RelMe`'s, run on the links stored from the page, so a link another user already saved needs no new fetch), and keeps the ones listed already
+  defp record_rel_me(user, %{metadata: %{} = metadata} = media, opts) do
+    metadata = Enums.stringify_keys(metadata, true)
+
+    with %{} = rel_me <- metadata["rel_me"],
+         user_id when is_binary(user_id) <- Types.uid(user) do
+      listed = verified_ids(metadata, "rel_me")
+      hrefs = List.wrap(rel_me["urls"])
+      verified? = Enum.any?(List.wrap(opts[:rel_me_urls]), &(&1 in hrefs))
+      ids = if verified?, do: Enum.uniq(listed ++ [user_id]), else: listed
+
+      if rel_me["verified"] == ids do
+        media
+      else
+        metadata = put_in(metadata, ["rel_me", "verified"], ids)
+
+        # what is saved is the page's own links, not user input, so another user's Media may be refreshed
+        case maybe_apply(Bonfire.Files.Media, :update, [
+               user,
+               media,
+               %{metadata: metadata},
+               [skip_boundary_check: true]
+             ]) do
+          {:ok, media} -> media
+          e -> error(e, "could not save who the link is verified for")
+        end
+      end
+    else
+      _ -> media
+    end
+  end
+
+  defp record_rel_me(_user, media, _opts), do: media
+
+  @doc """
+  The addresses of a user's profile that a page's rel=me link must point to, for the link to count as verified for them.
+
+  Limitation: only the local profile addresses, not other places the user may put on their page (eg. a handle on another instance).
+  """
+  def rel_me_urls(user), do: [URIs.url_path(user), URIs.canonical_url(user)]
+
+  # the ids listed under `key` ("verified" for a sign-in provider, "rel_me" for the page's rel=me); an old `true` lists nobody, see `Bonfire.Social.Graph.VerifiedLinksMigration`
+  defp verified_ids(metadata, "rel_me") do
+    case Enums.stringify_keys(metadata, true) do
+      %{"rel_me" => %{"verified" => ids}} when is_list(ids) -> ids
+      _ -> []
+    end
+  end
+
+  defp verified_ids(metadata, key) do
+    case Enums.stringify_keys(metadata, true) do
+      %{^key => ids} when is_list(ids) -> ids
+      _ -> []
+    end
+  end
+
+  @doc """
+  Whether a link media's `metadata` says the link is verified for `user`: the user's id is listed under `rel_me.verified` (the page links back to their profile, see `add/3`) or `verified` (they signed in with the provider).
+
+  Limitations: a link verified before the lists existed (stored as `true`) is verified for nobody, and a listed user stays listed even if the page stops linking back. Use `users_with_verified_link_on_host/1` to find users from a host instead.
+  """
+  def verified_for?(metadata, user) do
+    # an id is compared as it is, so one that isn't a ULID is just not listed
+    case if(is_binary(user), do: user, else: Types.uid(user)) do
+      id when is_binary(id) ->
+        id in verified_ids(metadata, "rel_me") or id in verified_ids(metadata, "verified")
+
+      _ ->
+        false
     end
   end
 
@@ -321,6 +411,67 @@ defmodule Bonfire.Social.Graph.Aliases do
     all_by_subject(user, opts)
     |> Enum.map(&e(&1, :edge, :object, nil))
   end
+
+  @doc """
+  The users who have a link on `host` (or a subdomain of it, or its `www.` form) among their aliases that is verified for them: the link media's metadata lists the user under `rel_me.verified` (the page links back to their profile, see `add/3`) or `verified` (they signed in with the provider), see `verified_for?/2`.
+
+  Reads the metadata of every link media aliased that lists someone, with no index on it, so use it for an occasional lookup, not in a feed. Limitation: a link verified before the lists existed (stored as `true`) counts for nobody. Returns users, or `[]` when there is none or `bonfire_files` isn't there.
+  """
+  def users_with_verified_link_on_host(host) when is_binary(host) and host != "" do
+    host = String.downcase(host)
+
+    with media when not is_nil(media) <- maybe_module(Bonfire.Files.Media) do
+      from(a in Alias,
+        join: e in assoc(a, :edge),
+        join: m in ^media,
+        on: m.id == e.object_id,
+        where:
+          fragment(
+            "jsonb_typeof(?->'rel_me'->'verified') = 'array' AND (?->'rel_me'->'verified') <> '[]'::jsonb",
+            m.metadata,
+            m.metadata
+          ) or
+            fragment(
+              "jsonb_typeof(?->'verified') = 'array' AND (?->'verified') <> '[]'::jsonb",
+              m.metadata,
+              m.metadata
+            ),
+        select: {e.subject_id, m.path, m.metadata}
+      )
+      |> repo().all()
+      # a link counts for the users it is listed for, not for everyone who aliases it
+      |> Enum.filter(fn {subject_id, path, metadata} ->
+        host_of?(path, host) and verified_for?(metadata, subject_id)
+      end)
+      |> Enum.map(&elem(&1, 0))
+      |> Enum.uniq()
+      |> Enum.flat_map(fn id ->
+        case maybe_apply(Bonfire.Me.Users, :by_id, [id]) do
+          {:ok, user} -> [user]
+          _ -> []
+        end
+      end)
+    else
+      _ -> []
+    end
+  end
+
+  def users_with_verified_link_on_host(_), do: []
+
+  defp host_of?(url, host) when is_binary(url) do
+    case URI.parse(url) do
+      %URI{host: link_host} when is_binary(link_host) ->
+        link_host = String.downcase(link_host)
+
+        link_host == host or String.ends_with?(link_host, "." <> host) or
+          String.ends_with?(host, "." <> link_host)
+
+      _ ->
+        false
+    end
+  end
+
+  defp host_of?(_, _), do: false
 
   @doc """
   Retrieves all aliases for a given object (i.e target).
