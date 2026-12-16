@@ -87,6 +87,38 @@ defmodule Bonfire.Social.Graph.FollowsTest do
     assert false == Follows.following?(me, followed)
   end
 
+  test "which of some people follow me, leaving out requests still waiting" do
+    me = Fake.fake_user!()
+    follower = Fake.fake_user!()
+    stranger = Fake.fake_user!()
+    assert {:ok, _} = Follows.follow(follower, me)
+    # the other direction doesn't count
+    assert {:ok, _} = Follows.follow(me, stranger)
+
+    locked = Fake.fake_user!("locked", %{}, request_before_follow: true)
+    assert {:ok, _} = Follows.follow(follower, locked)
+
+    assert Follows.follower_ids(me, [follower, stranger]) == [follower.id]
+    assert Follows.follower_ids(locked, [follower]) == []
+    assert Follows.follower_ids(me, []) == []
+  end
+
+  test "which of some people I asked to follow, ignored requests included" do
+    me = Fake.fake_user!()
+    followed = Fake.fake_user!()
+    waiting = Fake.fake_user!("waiting", %{}, request_before_follow: true)
+    ignoring = Fake.fake_user!("ignoring", %{}, request_before_follow: true)
+    assert {:ok, _} = Follows.follow(me, followed)
+    assert {:ok, _} = Follows.follow(me, waiting)
+    assert {:ok, request} = Follows.follow(me, ignoring)
+    assert {:ok, _} = Follows.ignore(request, current_user: ignoring)
+
+    assert Enum.sort(Follows.requested_ids(me, [followed, waiting, ignoring])) ==
+             Enum.sort([waiting.id, ignoring.id])
+
+    assert Follows.requested_ids(me, []) == []
+  end
+
   test "can list my followed" do
     me = Fake.fake_user!()
     followed = Fake.fake_user!()

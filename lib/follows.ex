@@ -1118,6 +1118,38 @@ defmodule Bonfire.Social.Graph.Follows do
     end
   end
 
+  @doc """
+  Which of these subjects follow an object, as their ids, in one query: `followed_ids/2` from the other side, for "Follow back" in a list of people. Requests still waiting are not follows, and there is no boundary check, as there.
+  """
+  def follower_ids(object, subjects) do
+    case subjects |> List.wrap() |> Enum.map(&uid/1) |> Enum.reject(&is_nil/1) do
+      [] ->
+        []
+
+      subject_ids ->
+        query([subjects: subject_ids, objects: object],
+          preload: :subject_id_only,
+          skip_boundary_check: true
+        )
+        |> repo().many()
+        |> List.flatten()
+    end
+  end
+
+  @doc """
+  Which of these objects a subject has asked to follow, as their ids, in one query: the requests `followed_ids/2` leaves out. Ignored ones are included, as asking again would make a new request and notification. No boundary check, as there.
+  """
+  def requested_ids(subject, objects) do
+    case objects |> List.wrap() |> Enum.map(&uid/1) |> Enum.reject(&is_nil/1) do
+      [] ->
+        []
+
+      object_ids ->
+        Requests.get!(subject, Follow, object_ids, preload: false, skip_boundary_check: true)
+        |> Enum.map(&e(&1, :edge, :object_id, nil))
+    end
+  end
+
   @doc "Number of objects a subject follows — see `count_followers/2`."
   def count_followed(subject, opts \\ []) do
     opts = to_options(opts)
