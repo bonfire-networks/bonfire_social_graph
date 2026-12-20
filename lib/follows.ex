@@ -890,7 +890,10 @@ defmodule Bonfire.Social.Graph.Follows do
           unrequested
         end
       else
-        error("Cannot unfollow because not following")
+        # a code, not a sentence: an incoming Undo of a follow we never had is then cancelled, not retried (and the UI shows the code's text)
+        # error("Cannot unfollow because not following")
+        debug(object, "Cannot unfollow because not following")
+        {:error, :not_found}
       end
     end
   end
