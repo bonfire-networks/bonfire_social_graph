@@ -14,6 +14,22 @@ defmodule Bonfire.Social.Graph.AliasesMediaTest do
   defp add_link(user, url),
     do: Aliases.add(user, {:provider, :orcid, "ORCID", url, %{"sub" => "someone"}})
 
+  test "a link to a page declared as Latin-1 in its Content-Type is stored as UTF-8" do
+    Tesla.Mock.mock(fn _ ->
+      %Tesla.Env{
+        status: 200,
+        headers: [{"content-type", "text/html; charset=iso-8859-1"}],
+        body: <<"<html><head><title>Perch", 0xE8, "</title></head></html>">>
+      }
+    end)
+
+    url = "https://example.com/latin1-profile"
+
+    assert {:ok, _} = Aliases.add(fake_user!(), url)
+    assert {:ok, media} = Media.get_by_path(url)
+    assert Media.media_label(media) == "Perchè"
+  end
+
   test "the sole user removing their alias deletes the media (control)" do
     me = fake_user!()
     url = url()

@@ -106,8 +106,9 @@ defmodule Bonfire.Social.Graph.Aliases do
            ) do
       add(user, target, opts)
     else
-      {:ok, %{body: body}} ->
+      {:ok, %{body: _} = response} ->
         info(target, "was not an AP actor, add as URL instead")
+        body = Unfurl.Fetcher.decode_body(response)
 
         add_link_preview(
           user,
